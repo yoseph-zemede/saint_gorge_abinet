@@ -182,3 +182,433 @@ class SundaySchoolManager:
         """
         # This will be implemented in Phase 4
         pass
+
+    # Student Management Methods
+    def add_student(
+        self,
+        name: str,
+        phone: str,
+        course_id: int,
+        starting_lesson_id: Optional[int] = None,
+    ) -> Tuple[bool, str]:
+        """
+        Add a new student to the system.
+
+        Args:
+            name: Student's full name
+            phone: Contact phone number
+            course_id: ID of the course to enroll in
+            starting_lesson_id: Optional starting lesson ID, uses first lesson if not provided
+
+        Returns:
+            Tuple of (success: bool, message: str)
+        """
+        try:
+            registration_date = datetime.now().strftime("%Y-%m-%d")
+
+            # Get course info
+            course_info = self._get_course_info(course_id)
+            if not course_info:
+                return False, "Course not found"
+
+            course_id, course_name, description, course_type, lessons_per_day = (
+                course_info
+            )
+
+            # Validate starting lesson
+            starting_lesson_id = self._validate_starting_lesson(
+                course_id, starting_lesson_id
+            )
+            if not starting_lesson_id:
+                return False, "Invalid starting lesson"
+
+            # Insert student
+            success, message = self.db.execute_update(
+                """
+                INSERT INTO students (name, phone, registration_date, current_lesson_id, current_course_id)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (name, phone, registration_date, starting_lesson_id, course_id),
+            )
+
+            if not success:
+                return False, message
+
+            student_id = self.db.get_last_row_id()
+
+            # Add initial progress record
+            success, message = self.db.execute_update(
+                """
+                INSERT INTO student_progress (student_id, lesson_id, start_date)
+                VALUES (?, ?, ?)
+                """,
+                (student_id, starting_lesson_id, registration_date),
+            )
+
+            if success:
+                return True, f"Student '{name}' added successfully"
+            else:
+                # Rollback student creation if progress record fails
+                self.db.execute_update(
+                    "DELETE FROM students WHERE id = ?", (student_id,)
+                )
+                return False, f"Failed to create progress record: {message}"
+
+        except Exception as e:
+            logger.error(f"Error adding student {name}: {e}")
+            return False, f"System error: {str(e)}"
+
+    def _get_course_info(self, course_id: int) -> Optional[Tuple]:
+        """Get course information including course_type and lessons_per_day."""
+        result = self.db.execute_query(
+            "SELECT id, name, description, course_type, lessons_per_day FROM courses WHERE id = ?",
+            (course_id,),
+        )
+        return result[0] if result else None
+
+    def _validate_starting_lesson(
+        self, course_id: int, starting_lesson_id: Optional[int]
+    ) -> Optional[int]:
+        """Validate and get the appropriate starting lesson ID."""
+        if not starting_lesson_id:
+            # Get first lesson of the course
+            result = self.db.execute_query(
+                "SELECT id FROM lessons WHERE course_id = ? ORDER BY lesson_order ASC LIMIT 1",
+                (course_id,),
+            )
+            return result[0][0] if result else None
+        else:
+            # Verify the starting lesson belongs to the selected course
+            result = self.db.execute_query(
+                "SELECT id FROM lessons WHERE id = ? AND course_id = ?",
+                (starting_lesson_id, course_id),
+            )
+            return starting_lesson_id if result else None
+
+    def get_all_students(self) -> List[Tuple]:
+        """
+        Get all students with their current lesson and course information.
+
+        Returns:
+            List of tuples containing student information
+        """
+        return self.db.execute_query(
+            """
+            SELECT s.id, s.name, s.phone, s.status, l.name, c.name, s.registration_date
+            FROM students s
+            LEFT JOIN lessons l ON s.current_lesson_id = l.id
+            LEFT JOIN courses c ON s.current_course_id = c.id
+            ORDER BY s.name
+            """
+        )
+
+    def update_student(
+        self, student_id: int, name: str, phone: str
+    ) -> Tuple[bool, str]:
+        """
+        Update student information.
+
+        Args:
+            student_id: ID of the student to update
+            name: New student name
+            phone: New phone number
+
+        Returns:
+            Tuple of (success: bool, message: str)
+        """
+        success, message = self.db.execute_update(
+            "UPDATE students SET name = ?, phone = ? WHERE id = ?",
+            (name, phone, student_id),
+        )
+        return success, message
+
+    def dropout_student(self, student_id: int) -> Tuple[bool, str]:
+        """
+        Mark student as dropped out.
+
+        Args:
+            student_id: ID of the student to mark as dropped out
+
+        Returns:
+            Tuple of (success: bool, message: str)
+        """
+        success, message = self.db.execute_update(
+            "UPDATE students SET status = 'Dropped Out' WHERE id = ?",
+            (student_id,),
+        )
+        return success, message
+
+    # Course Management Methods
+    def add_course(
+        self,
+        name: str,
+        description: str,
+        course_type: str = "single",
+        lessons_per_day: int = 1,
+    ) -> Tuple[bool, str]:
+        """
+        Add a new course to the system.
+
+        Args:
+            name: Course name
+            description: Course description
+            course_type: 'single' or 'multiple'
+            lessons_per_day: Number of lessons per day (only for multiple type)
+
+        Returns:
+            Tuple of (success: bool, message: str)
+        """
+        if course_type not in ["single", "multiple"]:
+            return False, "Course type must be 'single' or 'multiple'"
+
+        if course_type == "multiple" and (lessons_per_day < 1 or lessons_per_day > 5):
+            return False, "Lessons per day must be between 1 and 5 for multiple courses"
+
+        success, message = self.db.execute_update(
+            "INSERT INTO courses (name, description, course_type, lessons_per_day) VALUES (?, ?, ?, ?)",
+            (name, description, course_type, lessons_per_day),
+        )
+        return success, message
+
+    def get_all_courses(self) -> List[Tuple]:
+        """
+        Get all courses.
+
+        Returns:
+            List of tuples containing course information
+        """
+        return self.db.execute_query(
+            "SELECT id, name, description, course_type, lessons_per_day FROM courses ORDER BY name"
+        )
+
+    def delete_course(self, course_id: int) -> Tuple[bool, str]:
+        """
+        Delete a course and its associated lessons.
+
+        Args:
+            course_id: ID of the course to delete
+
+        Returns:
+            Tuple of (success: bool, message: str)
+        """
+        success, message = self.db.execute_update(
+            "DELETE FROM courses WHERE id = ?", (course_id,)
+        )
+        return success, message
+
+    def update_course(
+        self,
+        course_id: int,
+        name: str,
+        description: str,
+        course_type: str = "single",
+        lessons_per_day: int = 1,
+    ) -> Tuple[bool, str]:
+        """
+        Update course information.
+
+        Args:
+            course_id: ID of the course to update
+            name: New course name
+            description: New course description
+            course_type: 'single' or 'multiple'
+            lessons_per_day: Number of lessons per day (only for multiple type)
+
+        Returns:
+            Tuple of (success: bool, message: str)
+        """
+        if course_type not in ["single", "multiple"]:
+            return False, "Course type must be 'single' or 'multiple'"
+
+        if course_type == "multiple" and (lessons_per_day < 2 or lessons_per_day > 5):
+            return False, "Lessons per day must be between 2 and 5 for multiple courses"
+
+        success, message = self.db.execute_update(
+            "UPDATE courses SET name = ?, description = ?, course_type = ?, lessons_per_day = ? WHERE id = ?",
+            (name, description, course_type, lessons_per_day, course_id),
+        )
+        return success, message
+
+    # Lesson Management Methods
+    def add_lesson(
+        self, course_id: int, name: str, days_required: int, lesson_order: int
+    ) -> Tuple[bool, str]:
+        """
+        Add a new lesson to a course.
+
+        Args:
+            course_id: ID of the parent course
+            name: Lesson name
+            days_required: Number of days required to complete
+            lesson_order: Order of lesson in the course sequence
+
+        Returns:
+            Tuple of (success: bool, message: str)
+        """
+        # Check if course is multiple type and enforce days_required = 1
+        course_info = self.db.execute_query(
+            "SELECT course_type FROM courses WHERE id = ?", (course_id,)
+        )
+        if course_info and course_info[0][0] == "multiple" and days_required != 1:
+            return False, "Multiple lesson courses must have days_required = 1"
+
+        # Check if lesson order already exists
+        result = self.db.execute_query(
+            "SELECT id FROM lessons WHERE course_id = ? AND lesson_order = ?",
+            (course_id, lesson_order),
+        )
+
+        if result:
+            return False, f"Lesson order {lesson_order} already exists for this course"
+
+        success, message = self.db.execute_update(
+            """
+            INSERT INTO lessons (course_id, name, days_required, lesson_order)
+            VALUES (?, ?, ?, ?)
+            """,
+            (course_id, name, days_required, lesson_order),
+        )
+
+        if success:
+            return True, f"Lesson '{name}' added successfully"
+        else:
+            return False, message
+
+    def get_all_lessons(self) -> List[Tuple]:
+        """
+        Get all lessons with course names.
+
+        Returns:
+            List of tuples containing lesson information
+        """
+        return self.db.execute_query(
+            """
+            SELECT l.id, c.name, l.name, l.days_required, l.lesson_order
+            FROM lessons l
+            JOIN courses c ON l.course_id = c.id
+            ORDER BY c.name, l.lesson_order
+            """
+        )
+
+    def get_lessons_by_course(self, course_id: int) -> List[Tuple]:
+        """
+        Get all lessons for a specific course.
+
+        Args:
+            course_id: ID of the course
+
+        Returns:
+            List of tuples containing lesson information
+        """
+        return self.db.execute_query(
+            """
+            SELECT id, name, days_required, lesson_order
+            FROM lessons
+            WHERE course_id = ?
+            ORDER BY lesson_order
+            """,
+            (course_id,),
+        )
+
+    def delete_lesson(self, lesson_id: int) -> Tuple[bool, str]:
+        """
+        Delete a lesson.
+
+        Args:
+            lesson_id: ID of the lesson to delete
+
+        Returns:
+            Tuple of (success: bool, message: str)
+        """
+        # Check if any students are currently on this lesson
+        result = self.db.execute_query(
+            "SELECT COUNT(*) FROM students WHERE current_lesson_id = ?",
+            (lesson_id,),
+        )
+
+        if result and result[0][0] > 0:
+            return False, "Cannot delete lesson that has enrolled students"
+
+        success, message = self.db.execute_update(
+            "DELETE FROM lessons WHERE id = ?", (lesson_id,)
+        )
+        return success, message
+
+    def update_lesson(
+        self,
+        lesson_id: int,
+        name: str,
+        days_required: int,
+        lesson_order: int,
+        course_id: Optional[int] = None,
+    ) -> Tuple[bool, str]:
+        """
+        Update lesson information.
+
+        Args:
+            lesson_id: ID of the lesson to update
+            name: New lesson name
+            days_required: New days required
+            lesson_order: New lesson order
+            course_id: Optional new course ID
+
+        Returns:
+            Tuple of (success: bool, message: str)
+        """
+        # Check if course is multiple type and enforce days_required = 1
+        if course_id:
+            course_info = self.db.execute_query(
+                "SELECT course_type FROM courses WHERE id = ?", (course_id,)
+            )
+            if course_info and course_info[0][0] == "multiple" and days_required != 1:
+                return False, "Multiple lesson courses must have days_required = 1"
+        else:
+            # Get current course
+            course_info = self.db.execute_query(
+                "SELECT course_id FROM lessons WHERE id = ?", (lesson_id,)
+            )
+            if course_info:
+                course_id = course_info[0][0]
+                course_type_info = self.db.execute_query(
+                    "SELECT course_type FROM courses WHERE id = ?", (course_id,)
+                )
+                if (
+                    course_type_info
+                    and course_type_info[0][0] == "multiple"
+                    and days_required != 1
+                ):
+                    return False, "Multiple lesson courses must have days_required = 1"
+
+        if course_id:
+            # Check if lesson order already exists for this course (excluding current lesson)
+            result = self.db.execute_query(
+                """
+                SELECT id FROM lessons WHERE course_id = ? AND lesson_order = ? AND id != ?
+                """,
+                (course_id, lesson_order, lesson_id),
+            )
+
+            if result:
+                return (
+                    False,
+                    f"Lesson order {lesson_order} already exists for this course",
+                )
+
+        if course_id:
+            success, message = self.db.execute_update(
+                """
+                UPDATE lessons SET name = ?, days_required = ?, lesson_order = ?, course_id = ?
+                WHERE id = ?
+                """,
+                (name, days_required, lesson_order, course_id, lesson_id),
+            )
+        else:
+            success, message = self.db.execute_update(
+                """
+                UPDATE lessons SET name = ?, days_required = ?, lesson_order = ?
+                WHERE id = ?
+                """,
+                (name, days_required, lesson_order, lesson_id),
+            )
+
+        return success, message

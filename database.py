@@ -476,3 +476,113 @@ class DatabaseManager:
                 stats[table] = 0
 
         return stats
+
+    def backup_database(self, backup_path: str = None) -> Tuple[bool, str]:
+        """
+        Create a backup of the database.
+
+        Args:
+            backup_path: Path where the backup should be saved. If None, generates automatic name.
+
+        Returns:
+            Tuple of (success: bool, message: str)
+        """
+        try:
+            if backup_path is None:
+                # Generate automatic backup filename with timestamp
+                from datetime import datetime
+
+                timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                backup_path = f"sunday_school_backup_{timestamp}.db"
+
+            # Ensure the connection is open
+            if not self.conn:
+                self.init_database()
+
+            # Create backup connection
+            backup_conn = sqlite3.connect(backup_path)
+            self.conn.backup(backup_conn)
+            backup_conn.close()
+
+            return True, f"Backup created successfully: {backup_path}"
+
+        except sqlite3.Error as e:
+            return False, f"Error creating database backup: {e}"
+        except Exception as e:
+            return False, f"Unexpected error during backup: {e}"
+
+    def restore_database(self, backup_path: str) -> Tuple[bool, str]:
+        """
+        Restore database from a backup file.
+
+        Args:
+            backup_path: Path to the backup file
+
+        Returns:
+            Tuple of (success: bool, message: str)
+        """
+        try:
+            # Validate backup file exists and is a valid SQLite database
+            if not os.path.exists(backup_path):
+                return False, f"Backup file not found: {backup_path}"
+
+            # Test if the backup file is a valid SQLite database
+            try:
+                test_conn = sqlite3.connect(backup_path)
+                test_conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+                test_conn.close()
+            except sqlite3.Error:
+                return False, "Invalid backup file: Not a valid SQLite database"
+
+            # Close current connection
+            self.close()
+
+            # Replace current database with backup
+            import shutil
+
+            shutil.copy2(backup_path, self.db_name)
+
+            # Reinitialize database connection
+            self.init_database()
+
+            return True, "Database restored successfully from backup"
+
+        except PermissionError:
+            return False, "Permission error: Cannot access backup file or database"
+        except Exception as e:
+            return False, f"Error restoring database: {e}"
+
+    def get_backup_info(self) -> Dict[str, Any]:
+        """
+        Get information about database for backup purposes.
+
+        Returns:
+            Dictionary with database information
+        """
+        try:
+            info = {}
+
+            # Basic database info
+            info["database_file"] = self.db_name
+            info["database_size"] = (
+                os.path.getsize(self.db_name) if os.path.exists(self.db_name) else 0
+            )
+
+            # Table counts
+            info["table_counts"] = self.get_database_stats()
+
+            # Schema version (if you add one in the future)
+            try:
+                version_result = self.cursor.execute("PRAGMA user_version").fetchone()
+                info["schema_version"] = version_result[0] if version_result else 0
+            except:
+                info["schema_version"] = 0
+
+            # Last backup time (you could store this in a settings table)
+            info["last_backup"] = None
+
+            return info
+
+        except Exception as e:
+            print(f"Error getting backup info: {e}")
+            return {}
