@@ -1,0 +1,61 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.pdb
+
+# Virtual environments
+venv/
+.env/
+.venv/
+env/
+
+# Byte-compiled / optimized / DLL files
+*.so
+
+# Distribution / packaging
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# Jupyter notebooks checkpoints (if any)
+.ipynb_checkpoints/
+
+# --- Streamlit ---
+# Streamlit's temporary folders
+.streamlit/cache/
+.streamlit/secrets.toml
+
+# Don't commit Streamlit secrets!
+secrets.toml
+
+# --- Environment & Settings ---
+*.env
+*.env.*
+.envrc
+
+# --- Logs & Runtime ---
+*.log
+logs/
+tmp/
+temp/
+
+# --- OS / Editor Files ---
+.DS_Store
+Thumbs.db
+
+# VS Code
+.vscode/
+*.code-workspace
+
+# PyCharm
+.idea/
+
+# SQLite databases
+*.db
+*.sqlite3
+
+# CSV or large data files
+data/
