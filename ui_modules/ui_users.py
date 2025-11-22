@@ -3,12 +3,12 @@
 User management UI components for Sunday School Management System
 """
 
-from typing import List
+from typing import List, Tuple
 
 import pandas as pd
 import streamlit as st
 
-from ui_common import BaseUI
+from .ui_common import BaseUI
 
 
 class UsersUI(BaseUI):
@@ -92,7 +92,7 @@ class UsersUI(BaseUI):
             st.info("No users found")
 
     def _render_manage_users_tab(self) -> None:
-        """Render user management interface for deletion."""
+        """Render user management interface for deletion and editing."""
         st.subheader("Manage Users")
 
         users = self.manager.get_all_users()
@@ -110,16 +110,94 @@ class UsersUI(BaseUI):
             return
 
         user_options = {
-            f"{user.username} (Role: {user.role})": user.id for user in other_users
+            f"{user.username} (Role: {user.role})": user for user in other_users
         }
-        selected_user = st.selectbox("Select User to Delete", list(user_options.keys()))
-        user_id = user_options[selected_user]
 
-        st.warning("⚠️ Danger Zone")
-        if st.button("Delete User", type="secondary"):
-            success, message = self.manager.delete_user(user_id)
-            if success:
-                st.success(message)
-                st.rerun()
-            else:
-                st.error(message)
+        selected_user_key = st.selectbox(
+            "Select User to Manage", list(user_options.keys()), key="manage_user_select"
+        )
+
+        selected_user = user_options[selected_user_key]
+
+        # Display user info and provide edit options
+        col1, col2 = st.columns(2)
+
+        with col1:
+            st.subheader("User Information")
+            st.write(f"**Username:** {selected_user.username}")
+            st.write(f"**Role:** {selected_user.role}")
+            st.write(f"**Created:** {selected_user.created_date}")
+            st.write(f"**Last Login:** {selected_user.last_login or 'Never'}")
+
+        with col2:
+            st.subheader("Actions")
+
+            # Role update
+            new_role = st.selectbox(
+                "Update Role",
+                ["admin", "manager"],
+                index=0 if selected_user.role == "admin" else 1,
+                key=f"update_role_{selected_user.id}",
+            )
+
+            if st.button("Update Role", key=f"update_role_btn_{selected_user.id}"):
+                success, message = self._update_user_role(selected_user.id, new_role)
+                if success:
+                    st.success(message)
+                    st.rerun()
+                else:
+                    st.error(message)
+
+            # Password reset
+            st.subheader("Reset Password")
+            new_password = st.text_input(
+                "New Password", type="password", key=f"new_password_{selected_user.id}"
+            )
+            confirm_password = st.text_input(
+                "Confirm Password",
+                type="password",
+                key=f"confirm_password_{selected_user.id}",
+            )
+
+            if st.button("Reset Password", key=f"reset_pwd_btn_{selected_user.id}"):
+                if new_password and confirm_password:
+                    if new_password == confirm_password:
+                        success, message = self._reset_user_password(
+                            selected_user.id, new_password
+                        )
+                        if success:
+                            st.success(message)
+                        else:
+                            st.error(message)
+                    else:
+                        st.error("Passwords do not match")
+                else:
+                    st.error("Please enter and confirm new password")
+
+            # Delete user section
+            st.warning("⚠️ Danger Zone")
+            if st.button(
+                "Delete User", type="secondary", key=f"delete_user_{selected_user.id}"
+            ):
+                success, message = self.manager.delete_user(selected_user.id)
+                if success:
+                    st.success(message)
+                    st.rerun()
+                else:
+                    st.error(message)
+
+    def _update_user_role(self, user_id: int, new_role: str) -> Tuple[bool, str]:
+        """Update user role."""
+        return self.manager.db.execute_update(
+            "UPDATE users SET role = ? WHERE id = ?", (new_role, user_id)
+        )
+
+    def _reset_user_password(self, user_id: int, new_password: str) -> Tuple[bool, str]:
+        """Reset user password."""
+        if len(new_password) < 6:
+            return False, "Password must be at least 6 characters long"
+
+        password_hash = self.manager.db._hash_password(new_password)
+        return self.manager.db.execute_update(
+            "UPDATE users SET password_hash = ? WHERE id = ?", (password_hash, user_id)
+        )

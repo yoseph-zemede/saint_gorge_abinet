@@ -153,10 +153,12 @@ class SundaySchoolManager:
         )
 
     def get_all_students(self) -> List[Tuple]:
-        """Get all students with their current lesson and course information."""
+        """Get all students with their current lesson and course information including IDs."""
         return self.db.execute_query(
             """
-            SELECT s.id, s.name, s.phone, s.status, l.name, c.name, s.registration_date
+            SELECT s.id, s.name, s.phone, s.status,
+                   l.name, c.name, s.registration_date,
+                   s.current_lesson_id, s.current_course_id
             FROM students s
             LEFT JOIN lessons l ON s.current_lesson_id = l.id
             LEFT JOIN courses c ON s.current_course_id = c.id
@@ -164,20 +166,208 @@ class SundaySchoolManager:
             """
         )
 
+    def _update_student_progress_comprehensive(
+        self, student_id: int, new_course_id: int, new_lesson_id: Optional[int]
+    ) -> Tuple[bool, str]:
+        """Comprehensive update of student progress when course or lesson changes."""
+        try:
+            # Get current student info
+            current_info = self.db.execute_query(
+                "SELECT current_course_id, current_lesson_id FROM students WHERE id = ?",
+                (student_id,),
+            )
+
+            if not current_info:
+                return False, "Student not found"
+
+            old_course_id, old_lesson_id = current_info[0]
+
+            # If course changed, delete all progress for old course
+            if old_course_id != new_course_id:
+                delete_success, delete_message = self.db.execute_update(
+                    "DELETE FROM student_progress WHERE student_id = ? AND lesson_id IN (SELECT id FROM lessons WHERE course_id = ?)",
+                    (student_id, old_course_id),
+                )
+
+                if not delete_success:
+                    return False, f"Failed to clear old progress: {delete_message}"
+
+            # If lesson changed within same course, delete progress for lessons after the new lesson
+            elif old_lesson_id != new_lesson_id and new_lesson_id:
+                # Get the lesson order of the new lesson
+                new_lesson_order = self.db.execute_query(
+                    "SELECT lesson_order FROM lessons WHERE id = ?", (new_lesson_id,)
+                )
+
+                if new_lesson_order:
+                    delete_success, delete_message = self.db.execute_update(
+                        """DELETE FROM student_progress
+                        WHERE student_id = ? AND lesson_id IN (
+                            SELECT id FROM lessons
+                            WHERE course_id = ? AND lesson_order > ?
+                        )""",
+                        (student_id, new_course_id, new_lesson_order[0][0]),
+                    )
+
+                    if not delete_success:
+                        return (
+                            False,
+                            f"Failed to clear subsequent progress: {delete_message}",
+                        )
+
+            # Create progress record for the new lesson if it doesn't exist
+            if new_lesson_id:
+                existing_progress = self.db.execute_query(
+                    "SELECT id FROM student_progress WHERE student_id = ? AND lesson_id = ?",
+                    (student_id, new_lesson_id),
+                )
+
+                if not existing_progress:
+                    start_date = datetime.now().strftime("%Y-%m-%d")
+                    success, message = self.db.execute_update(
+                        "INSERT INTO student_progress (student_id, lesson_id, start_date) VALUES (?, ?, ?)",
+                        (student_id, new_lesson_id, start_date),
+                    )
+
+                    if not success:
+                        return False, f"Failed to create progress record: {message}"
+
+            return True, "Student progress updated successfully"
+
+        except Exception as e:
+            return False, f"Error updating student progress: {str(e)}"
+
+    def update_student_course_lesson(
+        self,
+        student_id: int,
+        name: str,
+        phone: str,
+        course_id: int,
+        lesson_id: Optional[int] = None,
+    ) -> Tuple[bool, str]:
+        """Update student information including course and lesson."""
+        try:
+            # Validate the new course and lesson
+            if not self._validate_course_lesson(course_id, lesson_id):
+                return False, "Invalid course or lesson selection"
+
+            # If no specific lesson provided, use the first lesson of the course
+            if not lesson_id:
+                first_lesson = self.db.execute_query(
+                    "SELECT id FROM lessons WHERE course_id = ? ORDER BY lesson_order ASC LIMIT 1",
+                    (course_id,),
+                )
+                lesson_id = first_lesson[0][0] if first_lesson else None
+
+            # Update progress first
+            progress_success, progress_message = (
+                self._update_student_progress_comprehensive(
+                    student_id, course_id, lesson_id
+                )
+            )
+
+            if not progress_success:
+                return False, progress_message
+
+            # Update student basic info
+            success, message = self.db.execute_update(
+                "UPDATE students SET name = ?, phone = ?, current_course_id = ?, current_lesson_id = ? WHERE id = ?",
+                (name, phone, course_id, lesson_id, student_id),
+            )
+
+            if not success:
+                return False, message
+
+            return True, "Student updated successfully with course and lesson changes"
+
+        except Exception as e:
+            return False, f"Error updating student: {str(e)}"
+
+    def _validate_course_lesson(self, course_id: int, lesson_id: Optional[int]) -> bool:
+        """Validate that the lesson belongs to the course."""
+        if not lesson_id:
+            return True  # No lesson specified is valid
+
+        result = self.db.execute_query(
+            "SELECT id FROM lessons WHERE id = ? AND course_id = ?",
+            (lesson_id, course_id),
+        )
+        return bool(result)
+
+    def _has_course_lesson_changed(
+        self, student_id: int, new_course_id: int, new_lesson_id: Optional[int]
+    ) -> bool:
+        """Check if student's course or lesson has changed."""
+        current_info = self.db.execute_query(
+            "SELECT current_course_id, current_lesson_id FROM students WHERE id = ?",
+            (student_id,),
+        )
+
+        if not current_info:
+            return False
+
+        current_course_id, current_lesson_id = current_info[0]
+
+        return current_course_id != new_course_id or current_lesson_id != new_lesson_id
+
+    def _update_student_progress(
+        self, student_id: int, course_id: int, lesson_id: Optional[int]
+    ) -> Tuple[bool, str]:
+        """Update student progress when course or lesson changes."""
+        try:
+            # Delete existing progress records for the old course
+            delete_success, delete_message = self.db.execute_update(
+                "DELETE FROM student_progress WHERE student_id = ? AND lesson_id IN (SELECT id FROM lessons WHERE course_id = ?)",
+                (student_id, course_id),
+            )
+
+            if not delete_success:
+                return False, f"Failed to clear old progress: {delete_message}"
+
+            # If no specific lesson provided, use the first lesson of the course
+            if not lesson_id:
+                first_lesson = self.db.execute_query(
+                    "SELECT id FROM lessons WHERE course_id = ? ORDER BY lesson_order ASC LIMIT 1",
+                    (course_id,),
+                )
+                lesson_id = first_lesson[0][0] if first_lesson else None
+
+            if lesson_id:
+                # Create new progress record
+                start_date = datetime.now().strftime("%Y-%m-%d")
+                success, message = self.db.execute_update(
+                    "INSERT INTO student_progress (student_id, lesson_id, start_date) VALUES (?, ?, ?)",
+                    (student_id, lesson_id, start_date),
+                )
+
+                if not success:
+                    return False, f"Failed to create progress record: {message}"
+
+            return (
+                True,
+                "Student course and lesson updated successfully with new progress records",
+            )
+
+        except Exception as e:
+            return False, f"Error updating student progress: {str(e)}"
+
     def update_student(
         self, student_id: int, name: str, phone: str
     ) -> Tuple[bool, str]:
-        """Update student information."""
-        return self.db.execute_update(
-            "UPDATE students SET name = ?, phone = ? WHERE id = ?",
-            (name, phone, student_id),
+        """Update student basic information (kept for backward compatibility)."""
+        # Get current course and lesson to preserve them
+        current_info = self.db.execute_query(
+            "SELECT current_course_id, current_lesson_id FROM students WHERE id = ?",
+            (student_id,),
         )
 
-    def dropout_student(self, student_id: int) -> Tuple[bool, str]:
-        """Mark student as dropped out."""
-        return self.db.execute_update(
-            "UPDATE students SET status = 'Dropped Out' WHERE id = ?",
-            (student_id,),
+        if not current_info:
+            return False, "Student not found"
+
+        current_course_id, current_lesson_id = current_info[0]
+
+        return self.update_student_course_lesson(
+            student_id, name, phone, current_course_id, current_lesson_id
         )
 
     # Course Management Methods
@@ -509,6 +699,68 @@ class SundaySchoolManager:
                 (name, days_required, lesson_order, lesson_id),
             )
 
+    def get_system_notifications(self) -> List[Dict]:
+        """Get system notifications for failures and skips."""
+        notifications = []
+
+        try:
+            # Check for students with 3+ failures on same lesson
+            failure_notifications = self.db.execute_query("""
+                SELECT s.id, s.name, l.name, COUNT(*) as failure_count
+                FROM student_progress sp
+                JOIN students s ON sp.student_id = s.id
+                JOIN lessons l ON sp.lesson_id = l.id
+                WHERE sp.exam_result = 'Fail' AND s.status = 'Active'
+                GROUP BY sp.student_id, sp.lesson_id
+                HAVING failure_count >= 3
+            """)
+
+            for student_id, student_name, lesson_name, count in failure_notifications:
+                notifications.append(
+                    {
+                        "type": "failure",
+                        "message": f"Student {student_name} has failed lesson '{lesson_name}' {count} times",
+                        "student_name": student_name,
+                        "lesson_name": lesson_name,
+                        "count": count,
+                        "student_id": student_id,
+                    }
+                )
+
+            # Check for students with multiple exam skips
+            skip_notifications = self.db.execute_query("""
+                SELECT s.id, s.name, COUNT(*) as skip_count
+                FROM student_progress sp
+                JOIN students s ON sp.student_id = s.id
+                WHERE sp.exam_result = 'Not Taken' AND sp.exam_date IS NOT NULL AND s.status = 'Active'
+                GROUP BY sp.student_id
+                HAVING skip_count >= 3
+            """)
+
+            for student_id, student_name, count in skip_notifications:
+                notifications.append(
+                    {
+                        "type": "skip",
+                        "message": f"Student {student_name} has skipped {count} exams",
+                        "student_name": student_name,
+                        "count": count,
+                        "student_id": student_id,
+                    }
+                )
+
+        except Exception as e:
+            print(f"Error getting notifications: {e}")
+
+        return notifications
+
+    def mark_student_dropout(
+        self, student_id: int, reason: str = "Poor performance"
+    ) -> Tuple[bool, str]:
+        """Mark a student as dropped out."""
+        return self.db.execute_update(
+            "UPDATE students SET status = 'Dropped Out' WHERE id = ?", (student_id,)
+        )
+
 
 class ExamForecaster:
     """Handles exam forecasting logic for students."""
@@ -792,28 +1044,454 @@ class ProgressTracker:
 
     def get_student_progress_details(self, student_id: int) -> Optional[Dict]:
         """Get detailed progress information for a student."""
-        # Implementation would go here (similar extraction as ExamForecaster)
-        # This is a placeholder to show the pattern
-        return {}
+        try:
+            # Get student basic info
+            student_info = self.db.execute_query(
+                """
+                SELECT s.name, s.phone, s.status, s.registration_date,
+                       c.name, c.course_type, c.lessons_per_day,
+                       l.name as current_lesson_name, l.lesson_order as current_lesson_order,
+                       l.days_required as current_days_required
+                FROM students s
+                JOIN courses c ON s.current_course_id = c.id
+                LEFT JOIN lessons l ON s.current_lesson_id = l.id
+                WHERE s.id = ?
+            """,
+                (student_id,),
+            )
+
+            if not student_info:
+                return None
+
+            (
+                name,
+                phone,
+                status,
+                reg_date,
+                course_name,
+                course_type,
+                lessons_per_day,
+                curr_lesson_name,
+                curr_lesson_order,
+                curr_days_req,
+            ) = student_info[0]
+
+            # Get current progress record
+            current_progress = self.db.execute_query(
+                """
+                SELECT start_date, exam_date, exam_result
+                FROM student_progress
+                WHERE student_id = ? AND lesson_id = (
+                    SELECT current_lesson_id FROM students WHERE id = ?
+                )
+            """,
+                (student_id, student_id),
+            )
+
+            # Calculate failure count for current lesson
+            failure_count = self.db.execute_query(
+                """
+                SELECT COUNT(*) FROM student_progress
+                WHERE student_id = ? AND lesson_id = (
+                    SELECT current_lesson_id FROM students WHERE id = ?
+                ) AND exam_result = 'Fail'
+            """,
+                (student_id, student_id),
+            )
+
+            # Calculate total skip count for student
+            skip_count = self.db.execute_query(
+                """
+                SELECT COUNT(*) FROM student_progress
+                WHERE student_id = ? AND exam_result = 'Not Taken' AND exam_date IS NOT NULL
+            """,
+                (student_id,),
+            )
+
+            # Calculate finish date for current lesson
+            finish_date = None
+            if current_progress and current_progress[0][0]:  # if start_date exists
+                start_date = datetime.strptime(current_progress[0][0], "%Y-%m-%d")
+                if course_type == "single" and curr_days_req:
+                    finish_date = self.manager.compute_lesson_schedule(
+                        start_date, curr_days_req
+                    )
+                else:
+                    finish_date = start_date  # Multiple courses finish same day
+
+            # Calculate exam date
+            exam_date = None
+            if finish_date:
+                if finish_date.weekday() == 5:  # Saturday
+                    exam_date = self.manager.get_next_saturday(
+                        finish_date + timedelta(days=1)
+                    )
+                else:
+                    exam_date = self.manager.get_next_saturday(finish_date)
+
+            student_data = {
+                "student_info": {
+                    "name": name,
+                    "phone": phone,
+                    "status": status,
+                    "registration_date": reg_date,
+                    "course_name": course_name,
+                    "course_type": course_type,
+                    "lessons_per_day": lessons_per_day,
+                },
+                "current_lesson": {
+                    "name": curr_lesson_name,
+                    "lesson_order": curr_lesson_order,
+                    "days_required": curr_days_req,
+                    "start_date": current_progress[0][0] if current_progress else None,
+                    "finish_date": finish_date,
+                    "exam_date": exam_date,
+                    "exam_result": current_progress[0][2] if current_progress else None,
+                    "failure_count": failure_count[0][0] if failure_count else 0,
+                    "skip_count": skip_count[0][0] if skip_count else 0,
+                },
+            }
+
+            return student_data
+
+        except Exception as e:
+            print(f"Error getting student progress details: {e}")
+            return None
 
     def get_student_progress_forecast(
         self, student_id: int, weeks_ahead: int = 4
     ) -> List[Dict]:
         """Forecast student progress for the specified number of weeks ahead."""
-        # Implementation would go here
-        return []
+        try:
+            forecast = []
 
-    def reset_student_lesson(self, student_id: int, lesson_id: int) -> Tuple[bool, str]:
-        """Reset a student's progress to a specific lesson."""
-        # Implementation would go here
-        return True, "Success"
+            # Get student current info
+            student_info = self.db.execute_query(
+                """
+                SELECT s.current_course_id, s.current_lesson_id, c.course_type, c.lessons_per_day
+                FROM students s
+                JOIN courses c ON s.current_course_id = c.id
+                WHERE s.id = ?
+            """,
+                (student_id,),
+            )
+
+            if not student_info:
+                return forecast
+
+            course_id, current_lesson_id, course_type, lessons_per_day = student_info[0]
+
+            # Get current lesson info
+            current_lesson = self.db.execute_query(
+                """
+                SELECT name, lesson_order, days_required FROM lessons WHERE id = ?
+            """,
+                (current_lesson_id,),
+            )
+
+            if not current_lesson:
+                return forecast
+
+            current_lesson_name, current_order, current_days = current_lesson[0]
+
+            # Get all remaining lessons
+            remaining_lessons = self.db.execute_query(
+                """
+                SELECT id, name, lesson_order, days_required
+                FROM lessons
+                WHERE course_id = ? AND lesson_order >= ?
+                ORDER BY lesson_order
+            """,
+                (course_id, current_order),
+            )
+
+            if not remaining_lessons:
+                return forecast
+
+            # Calculate start date (use current date for forecast)
+            current_date = datetime.now()
+
+            if course_type == "single":
+                # Single course forecast
+                for lesson in remaining_lessons:
+                    lesson_id, lesson_name, lesson_order, days_required = lesson
+
+                    # Calculate finish date
+                    finish_date = self.manager.compute_lesson_schedule(
+                        current_date, days_required
+                    )
+                    exam_date = self.manager.get_next_saturday(finish_date)
+
+                    forecast.append(
+                        {
+                            "lesson_id": lesson_id,
+                            "lesson_name": lesson_name,
+                            "lesson_order": lesson_order,
+                            "start_date": current_date,
+                            "exam_date": exam_date,
+                            "type": "current"
+                            if lesson_order == current_order
+                            else "future",
+                        }
+                    )
+
+                    # Move to next lesson
+                    current_date = self.manager.get_next_class_day(finish_date)
+
+                    # Stop if we've forecasted enough weeks
+                    weeks_covered = (exam_date - datetime.now()).days // 7
+                    if weeks_covered >= weeks_ahead:
+                        break
+            else:
+                # Multiple course forecast
+                lesson_groups = []
+                current_group = []
+
+                for lesson in remaining_lessons:
+                    current_group.append(
+                        {
+                            "lesson_id": lesson[0],
+                            "lesson_name": lesson[1],
+                            "lesson_order": lesson[2],
+                        }
+                    )
+
+                    if len(current_group) >= lessons_per_day:
+                        lesson_groups.append(current_group)
+                        current_group = []
+
+                if current_group:
+                    lesson_groups.append(current_group)
+
+                for group in lesson_groups:
+                    finish_date = self.manager.compute_lesson_schedule(current_date, 1)
+                    exam_date = self.manager.get_next_saturday(finish_date)
+
+                    for lesson in group:
+                        forecast.append(
+                            {
+                                "lesson_id": lesson["lesson_id"],
+                                "lesson_name": lesson["lesson_name"],
+                                "lesson_order": lesson["lesson_order"],
+                                "start_date": current_date,
+                                "exam_date": exam_date,
+                                "type": "current"
+                                if lesson["lesson_order"] == current_order
+                                else "future",
+                            }
+                        )
+
+                    current_date = self.manager.get_next_class_day(finish_date)
+
+                    # Stop if we've forecasted enough weeks
+                    weeks_covered = (exam_date - datetime.now()).days // 7
+                    if weeks_covered >= weeks_ahead:
+                        break
+
+            return forecast
+
+        except Exception as e:
+            print(f"Error getting student progress forecast: {e}")
+            return []
 
     def get_student_lesson_history(self, student_id: int) -> List[Dict]:
         """Get complete lesson history for a student."""
-        # Implementation would go here
-        return []
+        try:
+            history = self.db.execute_query(
+                """
+                SELECT l.name, c.name, sp.start_date, sp.exam_date, sp.exam_result, l.lesson_order
+                FROM student_progress sp
+                JOIN lessons l ON sp.lesson_id = l.id
+                JOIN courses c ON l.course_id = c.id
+                WHERE sp.student_id = ?
+                ORDER BY l.lesson_order
+            """,
+                (student_id,),
+            )
+
+            lesson_history = []
+            for (
+                lesson_name,
+                course_name,
+                start_date,
+                exam_date,
+                exam_result,
+                lesson_order,
+            ) in history:
+                eth_start = (
+                    self.manager.get_ethiopian_date(start_date) if start_date else "N/A"
+                )
+                eth_exam = (
+                    self.manager.get_ethiopian_date(exam_date) if exam_date else "N/A"
+                )
+
+                lesson_history.append(
+                    {
+                        "lesson_name": lesson_name,
+                        "course_name": course_name,
+                        "start_date": start_date,
+                        "exam_date": exam_date,
+                        "exam_result": exam_result or "In Progress",
+                        "lesson_order": lesson_order,
+                        "ethiopian_start_date": eth_start,
+                        "ethiopian_exam_date": eth_exam,
+                    }
+                )
+
+            return lesson_history
+
+        except Exception as e:
+            print(f"Error getting student lesson history: {e}")
+            return []
 
     def get_student_performance_stats(self, student_id: int) -> Dict:
         """Get performance statistics for a student."""
-        # Implementation would go here
-        return {}
+        try:
+            # Get total lessons attempted
+            total_lessons = self.db.execute_query(
+                """
+                SELECT COUNT(*) FROM student_progress WHERE student_id = ?
+            """,
+                (student_id,),
+            )
+
+            # Get passed lessons
+            passed_lessons = self.db.execute_query(
+                """
+                SELECT COUNT(*) FROM student_progress
+                WHERE student_id = ? AND exam_result = 'Pass'
+            """,
+                (student_id,),
+            )
+
+            # Get failed lessons
+            failed_lessons = self.db.execute_query(
+                """
+                SELECT COUNT(*) FROM student_progress
+                WHERE student_id = ? AND exam_result = 'Fail'
+            """,
+                (student_id,),
+            )
+
+            # Calculate current streak (consecutive passes)
+            streak_result = self.db.execute_query(
+                """
+                SELECT exam_result FROM student_progress
+                WHERE student_id = ? AND exam_result IS NOT NULL
+                ORDER BY exam_date DESC
+            """,
+                (student_id,),
+            )
+
+            current_streak = 0
+            for result in streak_result:
+                if result[0] == "Pass":
+                    current_streak += 1
+                else:
+                    break
+
+            return {
+                "total_lessons": total_lessons[0][0] if total_lessons else 0,
+                "passed_lessons": passed_lessons[0][0] if passed_lessons else 0,
+                "failed_lessons": failed_lessons[0][0] if failed_lessons else 0,
+                "current_streak": current_streak,
+                "completion_rate": (passed_lessons[0][0] / total_lessons[0][0] * 100)
+                if total_lessons and total_lessons[0][0] > 0
+                else 0,
+            }
+
+        except Exception as e:
+            print(f"Error getting student performance stats: {e}")
+            return {
+                "total_lessons": 0,
+                "passed_lessons": 0,
+                "failed_lessons": 0,
+                "current_streak": 0,
+                "completion_rate": 0,
+            }
+
+    def reset_student_lesson(self, student_id: int, lesson_id: int) -> Tuple[bool, str]:
+        """Reset a student's progress to a specific lesson."""
+        try:
+            # Verify the lesson exists and get its course
+            lesson_info = self.db.execute_query(
+                """
+                SELECT course_id FROM lessons WHERE id = ?
+            """,
+                (lesson_id,),
+            )
+
+            if not lesson_info:
+                return False, "Lesson not found"
+
+            course_id = lesson_info[0][0]
+
+            # Update student's current lesson and course
+            success, message = self.db.execute_update(
+                """
+                UPDATE students
+                SET current_lesson_id = ?, current_course_id = ?
+                WHERE id = ?
+            """,
+                (lesson_id, course_id, student_id),
+            )
+
+            if not success:
+                return False, message
+
+            # Delete progress records for lessons after the reset point
+            delete_success, delete_message = self.db.execute_update(
+                """
+                DELETE FROM student_progress
+                WHERE student_id = ? AND lesson_id IN (
+                    SELECT id FROM lessons
+                    WHERE course_id = ? AND lesson_order > (
+                        SELECT lesson_order FROM lessons WHERE id = ?
+                    )
+                )
+            """,
+                (student_id, course_id, lesson_id),
+            )
+
+            if not delete_success:
+                return False, delete_message
+
+            # Update start date for the reset lesson to upcoming Monday
+            upcoming_monday = self._get_upcoming_monday()
+            update_success, update_message = self.db.execute_update(
+                """
+                UPDATE student_progress
+                SET start_date = ?, exam_date = NULL, exam_result = NULL
+                WHERE student_id = ? AND lesson_id = ?
+            """,
+                (upcoming_monday.strftime("%Y-%m-%d"), student_id, lesson_id),
+            )
+
+            if not update_success:
+                # If no progress record exists, create one
+                create_success, create_message = self.db.execute_update(
+                    """
+                    INSERT INTO student_progress (student_id, lesson_id, start_date)
+                    VALUES (?, ?, ?)
+                """,
+                    (student_id, lesson_id, upcoming_monday.strftime("%Y-%m-%d")),
+                )
+
+                if not create_success:
+                    return False, create_message
+
+            return (
+                True,
+                f"Student progress reset to lesson successfully. New start date: {upcoming_monday.strftime('%Y-%m-%d')}",
+            )
+
+        except Exception as e:
+            return False, f"Error resetting student lesson: {str(e)}"
+
+    def _get_upcoming_monday(self) -> datetime:
+        """Get the date of the upcoming Monday."""
+        today = datetime.now()
+        days_until_monday = (0 - today.weekday() + 7) % 7
+        if days_until_monday == 0:
+            days_until_monday = 7  # If today is Monday, get next Monday
+        return today + timedelta(days=days_until_monday)

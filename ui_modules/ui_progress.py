@@ -9,7 +9,7 @@ from typing import Dict, List
 import pandas as pd
 import streamlit as st
 
-from ui_common import BaseUI
+from .ui_common import BaseUI
 
 
 class ProgressUI(BaseUI):
@@ -25,7 +25,7 @@ class ProgressUI(BaseUI):
         if students:
             student_options = {
                 f"{name} (ID: {id})": id
-                for id, name, phone, status, lesson, course, reg_date in students
+                for id, name, phone, status, lesson_name, course_name, reg_date, current_lesson_id, current_course_id in students
             }
 
             selected_student = st.selectbox(
@@ -77,7 +77,7 @@ class ProgressUI(BaseUI):
                     f"**Lessons Per Day:** {student_info.get('lessons_per_day', 1)}"
                 )
 
-        if not current_lesson:
+        if not current_lesson or not current_lesson["name"]:
             st.info("Student has not started any lessons yet.")
             return
 
@@ -104,38 +104,42 @@ class ProgressUI(BaseUI):
             eth_start = self.manager.get_ethiopian_date(current_lesson["start_date"])
             st.write(f"**Started:** {current_lesson['start_date']} (Eth: {eth_start})")
 
-        if current_lesson["finish_date"]:
+        if current_lesson.get("finish_date"):
+            if isinstance(current_lesson["finish_date"], str):
+                finish_date = current_lesson["finish_date"]
+            else:
+                finish_date = current_lesson["finish_date"].strftime("%Y-%m-%d")
             eth_finish = self.manager.get_ethiopian_date(current_lesson["finish_date"])
-            st.write(
-                f"**Expected Finish:** {current_lesson['finish_date'].strftime('%Y-%m-%d')} (Eth: {eth_finish})"
-            )
+            st.write(f"**Expected Finish:** {finish_date} (Eth: {eth_finish})")
 
         if student_info["course_type"] == "single":
-            st.write(f"**Days Required:** {current_lesson['days_required']}")
+            st.write(f"**Days Required:** {current_lesson.get('days_required', 'N/A')}")
 
     def _render_exam_information(self, current_lesson: Dict) -> None:
         """Render exam-related information."""
         st.write("**Exam Information**")
 
-        if current_lesson["exam_date"]:
+        if current_lesson.get("exam_date"):
+            if isinstance(current_lesson["exam_date"], str):
+                exam_date = current_lesson["exam_date"]
+            else:
+                exam_date = current_lesson["exam_date"].strftime("%Y-%m-%d")
             eth_exam = self.manager.get_ethiopian_date(current_lesson["exam_date"])
-            st.write(
-                f"**Exam Date:** {current_lesson['exam_date'].strftime('%Y-%m-%d')} (Eth: {eth_exam})"
-            )
+            st.write(f"**Exam Date:** {exam_date} (Eth: {eth_exam})")
 
-        st.write(f"**Failure Count:** {current_lesson['failure_count']}")
-        st.write(f"**Skip Count:** {current_lesson['skip_count']}")
+        st.write(f"**Failure Count:** {current_lesson.get('failure_count', 0)}")
+        st.write(f"**Skip Count:** {current_lesson.get('skip_count', 0)}")
 
-        if current_lesson["exam_result"]:
+        if current_lesson.get("exam_result"):
             result_color = "🟢" if current_lesson["exam_result"] == "Pass" else "🔴"
             st.write(f"**Last Result:** {result_color} {current_lesson['exam_result']}")
 
         # Show warnings if applicable
-        if current_lesson["failure_count"] >= 3:
+        if current_lesson.get("failure_count", 0) >= 3:
             st.error(
                 f"⚠️ Student has failed this lesson {current_lesson['failure_count']} times!"
             )
-        if current_lesson["skip_count"] >= 2:
+        if current_lesson.get("skip_count", 0) >= 2:
             st.warning(
                 f"⚠️ Student has skipped exams {current_lesson['skip_count']} times!"
             )
@@ -155,14 +159,20 @@ class ProgressUI(BaseUI):
                     "Type": "Current" if event.get("type") == "current" else "Future",
                 }
 
-                if isinstance(event["start_date"], datetime):
-                    row["Start Date"] = event["start_date"].strftime("%Y-%m-%d")
+                if event.get("start_date"):
+                    if isinstance(event["start_date"], str):
+                        row["Start Date"] = event["start_date"]
+                    else:
+                        row["Start Date"] = event["start_date"].strftime("%Y-%m-%d")
                     row["Ethiopian Start"] = self.manager.get_ethiopian_date(
                         event["start_date"]
                     )
 
-                if event["exam_date"]:
-                    row["Exam Date"] = event["exam_date"].strftime("%Y-%m-%d")
+                if event.get("exam_date"):
+                    if isinstance(event["exam_date"], str):
+                        row["Exam Date"] = event["exam_date"]
+                    else:
+                        row["Exam Date"] = event["exam_date"].strftime("%Y-%m-%d")
                     row["Ethiopian Exam"] = self.manager.get_ethiopian_date(
                         event["exam_date"]
                     )

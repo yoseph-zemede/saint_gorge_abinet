@@ -9,7 +9,7 @@ from typing import List, Tuple
 import pandas as pd
 import streamlit as st
 
-from ui_common import BaseUI
+from .ui_common import BaseUI
 
 
 class LessonsUI(BaseUI):
@@ -164,18 +164,23 @@ class LessonsUI(BaseUI):
         }
 
         if lesson_options:
-            selected_lesson = st.selectbox(
-                "Select Lesson", list(lesson_options.keys()), key="edit_lesson_select"
+            selected_lesson_key = st.selectbox(
+                "Select Lesson",
+                list(lesson_options.keys()),
+                key="edit_lesson_select"
             )
-            lesson_data = lesson_options[selected_lesson]
+
+            # Get the selected lesson data
+            lesson_data = lesson_options[selected_lesson_key]
+            lesson_id, course_name, current_name, current_days, current_order = lesson_data
 
             col1, col2 = st.columns(2)
 
             with col1:
-                self._render_lesson_edit_form(*lesson_data)
+                self._render_lesson_edit_form(lesson_id, course_name, current_name, current_days, current_order)
 
             with col2:
-                self._render_lesson_delete_section(lesson_data[0])
+                self._render_lesson_delete_section(lesson_id)
         else:
             st.info("No lessons found")
 
@@ -188,6 +193,8 @@ class LessonsUI(BaseUI):
         current_order: int,
     ) -> None:
         """Render lesson editing form."""
+        st.subheader(f"Edit Lesson: {current_name}")
+
         # Get course_id and course_type for the selected lesson
         course_info = self.manager.db.execute_query(
             "SELECT course_id FROM lessons WHERE id = ?", (lesson_id,)
@@ -201,7 +208,9 @@ class LessonsUI(BaseUI):
             course_type = course_type_info[0][0] if course_type_info else "single"
 
         new_name = st.text_input(
-            "Lesson Name", value=current_name, key="edit_lesson_name"
+            "Lesson Name",
+            value=current_name,
+            key=f"edit_lesson_name_{lesson_id}"
         )
 
         # For multiple courses, days_required is fixed at 1
@@ -214,7 +223,7 @@ class LessonsUI(BaseUI):
                 min_value=1,
                 max_value=30,
                 value=current_days,
-                key="edit_lesson_days",
+                key=f"edit_lesson_days_{lesson_id}",
             )
 
         new_order = st.number_input(
@@ -222,10 +231,10 @@ class LessonsUI(BaseUI):
             min_value=1,
             max_value=100,
             value=current_order,
-            key="edit_lesson_order",
+            key=f"edit_lesson_order_{lesson_id}",
         )
 
-        if st.button("Update Lesson", type="primary", key="update_lesson_button"):
+        if st.button("Update Lesson", type="primary", key=f"update_lesson_{lesson_id}"):
             if new_name and course_id:
                 success, message = self.manager.update_lesson(
                     lesson_id, new_name, new_days, new_order, course_id

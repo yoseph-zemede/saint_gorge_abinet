@@ -9,7 +9,7 @@ from typing import Dict, List, Tuple  # ADDED Tuple import
 import pandas as pd
 import streamlit as st
 
-from ui_common import BaseUI
+from .ui_common import BaseUI
 
 
 class ExamsUI(BaseUI):
@@ -19,16 +19,12 @@ class ExamsUI(BaseUI):
         """Render exam management section."""
         self.render_section_header("📝 Exam Management")
 
-        tab1, tab2, tab3 = st.tabs(
-            ["Upcoming Saturday", "Next Saturday", "Mark Results"]
-        )
+        tab1, tab2 = st.tabs(["Upcoming Saturday", "Next Saturday"])
 
         with tab1:
             self._render_upcoming_saturday_tab()
         with tab2:
             self._render_next_saturday_tab()
-        with tab3:
-            self._render_mark_results_tab()
 
     def _render_upcoming_saturday_tab(self) -> None:
         """Render upcoming Saturday exam forecast."""
@@ -116,33 +112,6 @@ class ExamsUI(BaseUI):
             )
 
         return exam_data
-
-    def _render_mark_results_tab(self) -> None:
-        """Render exam result marking interface."""
-        st.subheader("Mark Exam Results")
-
-        # Get students with pending exams
-        students_with_exams = self._get_students_with_pending_exams()
-
-        if not students_with_exams:
-            st.info("No students with pending exams found")
-            return
-
-        # Create selection options
-        student_options = {}
-        for student in students_with_exams:
-            key = f"{student['student_name']} (Course: {student['course_name']}, Lesson: {student['lesson_name']})"
-            student_options[key] = student
-
-        selected_student_key = st.selectbox(
-            "Select Student and Lesson",
-            list(student_options.keys()),
-            key="mark_results_select",
-        )
-
-        if selected_student_key:
-            selected_student = student_options[selected_student_key]
-            self._render_exam_marking_form(selected_student)
 
     def _get_students_with_pending_exams(self) -> List[Dict]:
         """Get students with pending exams."""

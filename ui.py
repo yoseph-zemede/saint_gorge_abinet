@@ -60,7 +60,6 @@ class SundaySchoolUI(BaseUI, NavigationMixin):
             "Lessons Management": self.lessons_ui.render_lessons_management,
             "Exam Management": self.exams_ui.render_exam_management,
             "Student Progress": self.progress_ui.render_student_progress,
-            "Reports & Analytics": self.render_reports_analytics,
             "Backup & Restore": self.backup_ui.render_backup_restore,
             "User Management": self.users_ui.render_user_management,
         }
@@ -69,8 +68,3 @@ class SundaySchoolUI(BaseUI, NavigationMixin):
             routing_map[selected_menu]()
         else:
             st.error(f"Unknown section: {selected_menu}")
-
-    def render_reports_analytics(self) -> None:
-        """Render reports and analytics section."""
-        self.render_section_header("📊 Reports & Analytics")
-        st.info("Reports and analytics functionality will be implemented in Phase 7")

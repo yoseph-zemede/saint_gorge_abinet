@@ -9,7 +9,7 @@ from typing import Dict, List
 import pandas as pd
 import streamlit as st
 
-from ui_common import BaseUI
+from .ui_common import BaseUI
 
 
 class DashboardUI(BaseUI):
@@ -56,7 +56,60 @@ class DashboardUI(BaseUI):
     def _render_notifications(self) -> None:
         """Render system notifications."""
         st.subheader("🚨 Notifications")
-        st.info("Notification system will be implemented in Phase 6")
+
+        notifications = self.manager.get_system_notifications()
+
+        if notifications:
+            for notification in notifications:
+                if notification["type"] == "failure":
+                    st.error(f"❌ {notification['message']}")
+
+                    # Add action buttons for failure notifications
+                    col1, col2 = st.columns([3, 1])
+                    with col1:
+                        st.write(f"**Student:** {notification['student_name']}")
+                    with col2:
+                        if st.button(
+                            "Mark as Dropout",
+                            key=f"dropout_{notification['student_id']}",
+                        ):
+                            success, message = self.manager.mark_student_dropout(
+                                notification["student_id"],
+                                f"Failed lesson {notification['lesson_name']} {notification['count']} times",
+                            )
+                            if success:
+                                st.success(f"Student marked as dropped out: {message}")
+                                st.rerun()
+                            else:
+                                st.error(
+                                    f"Failed to mark student as dropout: {message}"
+                                )
+
+                elif notification["type"] == "skip":
+                    st.warning(f"⚠️ {notification['message']}")
+
+                    # Add action buttons for skip notifications
+                    col1, col2 = st.columns([3, 1])
+                    with col1:
+                        st.write(f"**Student:** {notification['student_name']}")
+                    with col2:
+                        if st.button(
+                            "Mark as Dropout",
+                            key=f"dropout_skip_{notification['student_id']}",
+                        ):
+                            success, message = self.manager.mark_student_dropout(
+                                notification["student_id"],
+                                f"Skipped {notification['count']} exams",
+                            )
+                            if success:
+                                st.success(f"Student marked as dropped out: {message}")
+                                st.rerun()
+                            else:
+                                st.error(
+                                    f"Failed to mark student as dropout: {message}"
+                                )
+        else:
+            st.info("No system notifications at this time.")
 
     def _render_upcoming_exams(self) -> None:
         """Render upcoming exams forecast."""
@@ -115,6 +168,47 @@ class DashboardUI(BaseUI):
                 st.write(f"No students eligible for exams on the {title}")
         else:
             st.write(f"No students eligible for exams on the {title}")
+
+    def _render_student_distribution_chart(self) -> None:
+        """Render student distribution charts."""
+        students = self.manager.get_all_students()
+
+        if students:
+            # Status distribution
+            status_counts = {}
+            course_counts = {}
+
+            for student in students:
+                status = student[3]  # status is at index 3
+                course = student[5] or "No Course"  # course_name is at index 5
+
+                status_counts[status] = status_counts.get(status, 0) + 1
+                course_counts[course] = course_counts.get(course, 0) + 1
+
+            col1, col2 = st.columns(2)
+
+            with col1:
+                # Status pie chart
+                if status_counts:
+                    fig = px.pie(
+                        values=list(status_counts.values()),
+                        names=list(status_counts.keys()),
+                        title="Student Status Distribution",
+                    )
+                    st.plotly_chart(fig, use_container_width=True)
+
+            with col2:
+                # Course bar chart
+                if course_counts:
+                    fig = px.bar(
+                        x=list(course_counts.keys()),
+                        y=list(course_counts.values()),
+                        title="Students per Course",
+                        labels={"x": "Course", "y": "Number of Students"},
+                    )
+                    st.plotly_chart(fig, use_container_width=True)
+        else:
+            st.info("No student data available for analytics")
 
     def _prepare_grouped_exam_data(self, students: List[Dict]) -> List[Dict]:
         """Prepare grouped exam data for multiple courses."""

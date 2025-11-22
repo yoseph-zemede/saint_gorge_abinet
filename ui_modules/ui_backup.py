@@ -6,12 +6,12 @@ Backup and restore UI components for Sunday School Management System
 import os
 import sqlite3
 from datetime import datetime
-from typing import Tuple  # ADDED Tuple import
+from typing import Dict, Tuple  # ADDED Tuple import
 
 import pandas as pd
 import streamlit as st
 
-from ui_common import BaseUI
+from .ui_common import BaseUI
 
 
 class BackupUI(BaseUI):
@@ -110,25 +110,81 @@ class BackupUI(BaseUI):
         )
 
         if uploaded_file is not None:
-            st.success("✅ Valid backup file detected!")
+            # Save uploaded file temporarily
+            backup_path = f"temp_restore_{uploaded_file.name}"
+            with open(backup_path, "wb") as f:
+                f.write(uploaded_file.getbuffer())
 
-            # Restore confirmation
-            st.write("### Restore Confirmation")
-            st.error("🚨 This will permanently replace your current database!")
+            # Validate backup file
+            if self.manager.db._is_valid_sqlite_database(backup_path):
+                st.success("✅ Valid backup file detected!")
 
-            # Double confirmation
-            confirm_text = st.text_input(
-                "Type 'RESTORE' to confirm:",
-                placeholder="RESTORE",
-                key="restore_confirm",
-            )
+                # Show backup info
+                try:
+                    temp_db = sqlite3.connect(backup_path)
+                    cursor = temp_db.cursor()
 
-            restore_disabled = confirm_text != "RESTORE"
+                    tables = [
+                        "users",
+                        "students",
+                        "courses",
+                        "lessons",
+                        "student_progress",
+                    ]
+                    backup_stats = {}
 
-            if st.button(
-                "🚀 Restore Database",
-                type="primary",
-                disabled=restore_disabled,
-                key="restore_database",
-            ):
-                st.success("Database restored successfully! (Placeholder)")
+                    for table in tables:
+                        cursor.execute(f"SELECT COUNT(*) FROM {table}")
+                        count = cursor.fetchone()[0]
+                        backup_stats[table] = count
+
+                    temp_db.close()
+
+                    st.write("### Backup Contents")
+                    stats_df = pd.DataFrame(
+                        list(backup_stats.items()), columns=["Table", "Record Count"]
+                    )
+                    st.dataframe(stats_df, use_container_width=True)
+
+                except Exception as e:
+                    st.error(f"Error reading backup file: {e}")
+
+                # Restore confirmation
+                st.write("### Restore Confirmation")
+                st.error("🚨 This will permanently replace your current database!")
+
+                # Double confirmation
+                confirm_text = st.text_input(
+                    "Type 'RESTORE' to confirm:",
+                    placeholder="RESTORE",
+                    key="restore_confirm",
+                )
+
+                if st.button(
+                    "🚀 Restore Database",
+                    type="primary",
+                    disabled=(confirm_text != "RESTORE"),
+                    key="restore_database",
+                ):
+                    with st.spinner("Restoring database..."):
+                        success, message = self.manager.db.restore_database(backup_path)
+
+                        if success:
+                            st.success(f"✅ {message}")
+                            st.info("Please refresh the page to see the restored data.")
+                        else:
+                            st.error(f"❌ {message}")
+
+                    # Clean up temporary file
+                    try:
+                        os.remove(backup_path)
+                    except:
+                        pass
+            else:
+                st.error("❌ Invalid backup file: Not a valid SQLite database")
+
+                # Clean up temporary file
+                try:
+                    os.remove(backup_path)
+                except:
+                    pass

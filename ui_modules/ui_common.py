@@ -3,7 +3,7 @@
 Common UI components and base classes for Sunday School Management System
 """
 
-from typing import List, Optional, Tuple  # ADDED Tuple import
+from typing import Dict, List, Optional, Tuple  # ADDED Tuple import
 
 import streamlit as st
 
@@ -171,7 +171,6 @@ class NavigationMixin:
             "Lessons Management",
             "Exam Management",
             "Student Progress",
-            "Reports & Analytics",
             "Backup & Restore",
         ]
 
@@ -234,12 +233,14 @@ class FormComponentsMixin:
         )
         course_id = course_options[selected_course]
 
-        # Lesson selection
+        # Lesson selection - only show lessons for the selected course
         lessons = self.manager.get_lessons_by_course(course_id)
         lesson_options = {"Start from first lesson (Auto)": None}
-        lesson_options.update(
-            {f"{name} (Order: {order})": id for id, name, days, order in lessons}
-        )
+
+        if lessons:
+            lesson_options.update(
+                {f"{name} (Order: {order})": id for id, name, days, order in lessons}
+            )
 
         starting_lesson = st.selectbox(
             "Starting Lesson",
@@ -249,6 +250,40 @@ class FormComponentsMixin:
         starting_lesson_id = lesson_options[starting_lesson]
 
         return course_id, starting_lesson_id
+
+    def render_dynamic_form(self, form_data: Dict, key_prefix: str) -> Dict:
+        """Render a dynamic form that updates based on selection."""
+        updated_data = {}
+
+        for field_name, field_config in form_data.items():
+            field_type = field_config.get("type", "text")
+            current_value = field_config.get("value", "")
+            options = field_config.get("options", [])
+
+            if field_type == "text":
+                updated_data[field_name] = st.text_input(
+                    field_config.get("label", field_name),
+                    value=current_value,
+                    key=f"{key_prefix}_{field_name}",
+                )
+            elif field_type == "select":
+                index = options.index(current_value) if current_value in options else 0
+                updated_data[field_name] = st.selectbox(
+                    field_config.get("label", field_name),
+                    options=options,
+                    index=index,
+                    key=f"{key_prefix}_{field_name}",
+                )
+            elif field_type == "number":
+                updated_data[field_name] = st.number_input(
+                    field_config.get("label", field_name),
+                    value=current_value,
+                    min_value=field_config.get("min", 0),
+                    max_value=field_config.get("max", 100),
+                    key=f"{key_prefix}_{field_name}",
+                )
+
+        return updated_data
 
     def render_confirmation_dialog(
         self, title: str, message: str, confirm_text: str = "Confirm"

@@ -8,7 +8,7 @@ from typing import Tuple
 import pandas as pd
 import streamlit as st
 
-from ui_common import BaseUI
+from .ui_common import BaseUI
 
 
 class CoursesUI(BaseUI):
@@ -122,18 +122,23 @@ class CoursesUI(BaseUI):
         }
 
         if course_options:
-            selected_course = st.selectbox(
-                "Select Course", list(course_options.keys()), key="edit_course_select"
+            selected_course_key = st.selectbox(
+                "Select Course",
+                list(course_options.keys()),
+                key="edit_course_select"
             )
-            course_data = course_options[selected_course]
+
+            # Get the selected course data
+            course_data = course_options[selected_course_key]
+            course_id, current_name, current_description, current_type, current_lessons_per_day = course_data
 
             col1, col2 = st.columns(2)
 
             with col1:
-                self._render_course_edit_form(*course_data)
+                self._render_course_edit_form(course_id, current_name, current_description, current_type, current_lessons_per_day)
 
             with col2:
-                self._render_course_delete_section(course_data[0])
+                self._render_course_delete_section(course_id)
         else:
             st.info("No courses found")
 
@@ -146,36 +151,42 @@ class CoursesUI(BaseUI):
         current_lessons_per_day: int,
     ) -> None:
         """Render course editing form."""
+        st.subheader(f"Edit Course: {current_name}")
+
         new_name = st.text_input(
-            "Course Name", value=current_name, key="edit_course_name"
+            "Course Name",
+            value=current_name,
+            key=f"edit_course_name_{course_id}"
         )
+
         new_description = st.text_area(
             "Course Description",
             value=current_description or "",
-            key="edit_course_description",
+            key=f"edit_course_description_{course_id}",
         )
+
         new_type = st.selectbox(
             "Course Type",
             ["single", "multiple"],
             index=0 if current_type == "single" else 1,
-            format_func=lambda x: "Single Lesson"
-            if x == "single"
-            else "Multiple Lessons Per Day",
-            key="edit_course_type",
+            format_func=lambda x: "Single Lesson" if x == "single" else "Multiple Lessons Per Day",
+            key=f"edit_course_type_{course_id}",
         )
 
         # Only show lessons_per_day for multiple courses
         if new_type == "multiple":
+            # Set default value based on current value
+            default_lessons_index = [2, 3, 4, 5].index(current_lessons_per_day) if current_lessons_per_day in [2, 3, 4, 5] else 0
             new_lessons_per_day = st.selectbox(
                 "Lessons Per Day",
                 [2, 3, 4, 5],
-                index=current_lessons_per_day - 2 if current_type == "multiple" else 0,
-                key="edit_course_lessons_per_day",
+                index=default_lessons_index,
+                key=f"edit_course_lessons_per_day_{course_id}",
             )
         else:
             new_lessons_per_day = 1
 
-        if st.button("Update Course", type="primary", key="update_course_button"):
+        if st.button("Update Course", type="primary", key=f"update_course_{course_id}"):
             if new_name:
                 success, message = self.manager.update_course(
                     course_id, new_name, new_description, new_type, new_lessons_per_day
